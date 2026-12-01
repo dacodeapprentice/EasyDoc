@@ -571,11 +571,16 @@ export async function exportToPdf(
   const prevTransition = scaleWrapper ? scaleWrapper.style.transition : '';
 
   let tempContainer: HTMLElement | null = null;
+  let fontMetricsFixStyle: HTMLStyleElement | null = null;
   let domRestored = false;
 
   const restoreDom = () => {
     if (domRestored) return;
     domRestored = true;
+    if (fontMetricsFixStyle && fontMetricsFixStyle.parentNode) {
+      fontMetricsFixStyle.parentNode.removeChild(fontMetricsFixStyle);
+      fontMetricsFixStyle = null;
+    }
     if (tempContainer && tempContainer.parentNode) {
       tempContainer.parentNode.removeChild(tempContainer);
       tempContainer = null;
@@ -627,6 +632,20 @@ export async function exportToPdf(
       await document.fonts.ready;
     }
 
+    // Tailwind CSS Preflight sets `img { display: block }`, which breaks html2canvas's
+    // internal FontMetrics 1x1 probe image and shifts every text line down ~7-9px.
+    fontMetricsFixStyle = document.createElement('style');
+    fontMetricsFixStyle.id = 'easydoc-pdf-fontmetrics-fix';
+    fontMetricsFixStyle.textContent =
+      'img[src^="data:image/gif;base64,R0lGODlhAQABAI"] { display: inline !important; vertical-align: baseline !important; }';
+    document.head.appendChild(fontMetricsFixStyle);
+
+    // Pre-decode all images in the target element so object-fit and raster capture are exact
+    const targetImgs = Array.from(targetElement.querySelectorAll('img'));
+    if (targetImgs.length > 0) {
+      await Promise.all(targetImgs.map((img) => img.decode().catch(() => {})));
+    }
+
     // Helper to convert modern CSS color functions (oklch, oklab, color-mix, color(), lab, lch) to standard rgb/rgba
     const colorCanvas = document.createElement('canvas');
     colorCanvas.width = 1;
@@ -661,7 +680,7 @@ export async function exportToPdf(
       }
     };
 
-    const replaceUnsupportedColors = (val: string): string => {
+    const replaceUnsupportedColors = (val: string, rootStyles?: CSSStyleDeclaration): string => {
       if (!val || !UNSUPPORTED_COLOR_REGEX.test(val)) return val;
       const fnRegex = /\b(oklch|oklab|color-mix|color|lab|lch)\s*\(/gi;
       let output = '';
@@ -681,7 +700,13 @@ export async function exportToPdf(
           i++;
         }
 
-        const expr = val.slice(start, i);
+        let expr = val.slice(start, i);
+        if (rootStyles && expr.includes('var(')) {
+          expr = expr.replace(/var\((--[A-Za-z0-9_-]+)\)/g, (_m, varName) => {
+            const v = rootStyles.getPropertyValue(varName).trim();
+            return v || _m;
+          });
+        }
         output += resolveCssColorToRgba(expr);
         lastIndex = i;
         fnRegex.lastIndex = i;
@@ -709,15 +734,121 @@ export async function exportToPdf(
       'background-image',
     ];
 
-    const sanitizeClonedColors = (clonedDoc: Document, clonedEl: HTMLElement) => {
-      const styleTags = clonedDoc.querySelectorAll('style');
-      styleTags.forEach((tag) => {
-        if (tag.textContent && UNSUPPORTED_COLOR_REGEX.test(tag.textContent)) {
-          tag.textContent = replaceUnsupportedColors(tag.textContent);
+    const parseObjectPositionRatio = (token: string, axis: 'x' | 'y'): number => {
+      const t = token.trim().toLowerCase();
+      if (axis === 'x') {
+        if (t === 'left') return 0;
+        if (t === 'right') return 1;
+        if (t === 'center') return 0.5;
+      } else {
+        if (t === 'top') return 0;
+        if (t === 'bottom') return 1;
+        if (t === 'center') return 0.5;
+      }
+      if (t.endsWith('%')) {
+        const pct = parseFloat(t);
+        if (Number.isFinite(pct)) return Math.min(1, Math.max(0, pct / 100));
+      }
+      return 0.5;
+    };
+
+    // html2canvas 1.4.1 does not implement CSS object-fit (cover/contain).
+    // Pre-fit any img with object-fit cover/contain onto an offscreen canvas at crisp resolution.
+    const buildObjectFitDataUrl = (
+      img: HTMLImageElement,
+      win: Window
+    ): { dataUrl: string; widthPx: number; heightPx: number } | null => {
+      const natW = img.naturalWidth;
+      const natH = img.naturalHeight;
+      if (!natW || !natH) return null;
+
+      const cs = win.getComputedStyle(img);
+      const fit = cs.objectFit;
+      if (fit !== 'cover' && fit !== 'contain') return null;
+
+      const rect = img.getBoundingClientRect();
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      const bdrL = parseFloat(cs.borderLeftWidth) || 0;
+      const bdrR = parseFloat(cs.borderRightWidth) || 0;
+      const bdrT = parseFloat(cs.borderTopWidth) || 0;
+      const bdrB = parseFloat(cs.borderBottomWidth) || 0;
+
+      const contentW = Math.max(1, rect.width - padL - padR - bdrL - bdrR);
+      const contentH = Math.max(1, rect.height - padT - padB - bdrT - bdrB);
+      if (contentW < 2 || contentH < 2) return null;
+
+      const natRatio = natW / natH;
+      const boxRatio = contentW / contentH;
+      if (Math.abs(natRatio - boxRatio) <= 0.015) return null;
+
+      const posParts = (cs.objectPosition || '50% 50%').trim().split(/\s+/);
+      const posX = parseObjectPositionRatio(posParts[0] || '50%', 'x');
+      const posY = parseObjectPositionRatio(posParts[1] || posParts[0] || '50%', 'y');
+
+      const hiDpi = 2;
+      const outW = Math.max(1, Math.round(contentW * hiDpi));
+      const outH = Math.max(1, Math.round(contentH * hiDpi));
+
+      try {
+        const fitCanvas = document.createElement('canvas');
+        fitCanvas.width = outW;
+        fitCanvas.height = outH;
+        const fctx = fitCanvas.getContext('2d');
+        if (!fctx) return null;
+
+        if (fit === 'cover') {
+          let sx = 0;
+          let sy = 0;
+          let sw = natW;
+          let sh = natH;
+          if (natRatio > boxRatio) {
+            sw = natH * boxRatio;
+            sx = (natW - sw) * posX;
+          } else {
+            sh = natW / boxRatio;
+            sy = (natH - sh) * posY;
+          }
+          fctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+        } else {
+          const scale = Math.min(outW / natW, outH / natH);
+          const dw = natW * scale;
+          const dh = natH * scale;
+          const dx = (outW - dw) * posX;
+          const dy = (outH - dh) * posY;
+          fctx.drawImage(img, 0, 0, natW, natH, dx, dy, dw, dh);
+        }
+
+        return {
+          dataUrl: fitCanvas.toDataURL('image/png'),
+          widthPx: contentW,
+          heightPx: contentH,
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    const prepareClonedDocument = (
+      clonedDoc: Document,
+      clonedEl: HTMLElement,
+      preFittedImgs: Array<{ dataUrl: string; widthPx: number; heightPx: number } | null>
+    ) => {
+      const win = clonedDoc.defaultView || window;
+
+      // 1. Apply pre-fitted object-fit images so html2canvas never stretches cover/contain images
+      const clonedImgs = Array.from(clonedEl.querySelectorAll('img'));
+      clonedImgs.forEach((cImg, idx) => {
+        const fitted = preFittedImgs[idx];
+        if (fitted) {
+          cImg.src = fitted.dataUrl;
+          cImg.style.objectFit = 'fill';
         }
       });
 
-      const win = clonedDoc.defaultView || window;
+      // 2. Read & inline computed colors BEFORE mutating <style> tags (avoids wiping color-mix(var(...)) rules!)
       const elements: Element[] = [
         clonedDoc.documentElement,
         clonedDoc.body,
@@ -736,6 +867,15 @@ export async function exportToPdf(
           }
         }
       }
+
+      // 3. Now sanitize any remaining oklch/color-mix inside <style> tags (preserving @supports syntax & vars)
+      const rootStyles = win.getComputedStyle(clonedDoc.documentElement);
+      const styleTags = clonedDoc.querySelectorAll('style');
+      styleTags.forEach((tag) => {
+        if (tag.textContent && UNSUPPORTED_COLOR_REGEX.test(tag.textContent)) {
+          tag.textContent = replaceUnsupportedColors(tag.textContent, rootStyles);
+        }
+      });
     };
 
     if (typeof JsPdfConstructor !== 'function') {
@@ -765,19 +905,20 @@ export async function exportToPdf(
     const pdfHeight = pdf.internal.pageSize.getHeight();
 
     if (!needsMultiPage) {
-      // Single-page and custom paper sizes keep exact existing capture behavior
+      // Single-page and custom paper sizes capture at exact paper width & height
+      const preFittedSingleImgs = targetImgs.map((img) => buildObjectFitDataUrl(img, window));
       const textLayer = collectPdfTextLayer(targetElement);
       const rasterScale = computeOptimalRasterScale({
         targetWidthPx,
         pageHeightPx,
         pageCount: 1,
-        totalHeightPx: isCustomPaper ? pageHeightPx : rawDocHeightPx,
+        totalHeightPx: pageHeightPx,
       });
 
       const canvas = await html2canvas(targetElement, {
         scale: rasterScale,
         width: targetWidthPx,
-        ...(isCustomPaper ? { height: pageHeightPx } : {}),
+        height: pageHeightPx,
         useCORS: true,
         allowTaint: true,
         backgroundColor: '#ffffff',
@@ -785,7 +926,18 @@ export async function exportToPdf(
         imageTimeout: 15000,
         scrollX: 0,
         scrollY: 0,
-        onclone: sanitizeClonedColors,
+        onclone: (clonedDoc, clonedEl) => {
+          prepareClonedDocument(clonedDoc, clonedEl, preFittedSingleImgs);
+          if (!isCustomPaper && rawDocHeightPx > pageHeightPx) {
+            const clonedSheet = clonedEl.firstElementChild as HTMLElement | null;
+            if (clonedSheet) {
+              clonedSheet.style.minHeight = `${pageHeightPx}px`;
+              clonedSheet.style.height = `${pageHeightPx}px`;
+              clonedSheet.style.maxHeight = `${pageHeightPx}px`;
+              clonedSheet.style.overflow = 'hidden';
+            }
+          }
+        },
       });
 
       restoreDom();
@@ -807,16 +959,16 @@ export async function exportToPdf(
 
       const singleSlice = {
         startY: 0,
-        endY: isCustomPaper ? pageHeightPx : rawDocHeightPx,
+        endY: pageHeightPx,
         topMarginPx: 0,
         bottomMarginPx: 0,
       };
-      const visibleRuns = isCustomPaper
-        ? textLayer.runs.filter((r) => assignSliceIndex(r.top + r.height / 2, [singleSlice], pageHeightPx) === 0)
-        : textLayer.runs;
-      const visibleLinks = isCustomPaper
-        ? textLayer.links.filter((l) => assignSliceIndex(l.top + l.height / 2, [singleSlice], pageHeightPx) === 0)
-        : textLayer.links;
+      const visibleRuns = textLayer.runs.filter(
+        (r) => assignSliceIndex(r.top + r.height / 2, [singleSlice], pageHeightPx) === 0
+      );
+      const visibleLinks = textLayer.links.filter(
+        (l) => assignSliceIndex(l.top + l.height / 2, [singleSlice], pageHeightPx) === 0
+      );
 
       renderPdfTextLayerForPage({
         pdf,
@@ -833,6 +985,7 @@ export async function exportToPdf(
       if (imgs.length > 0) {
         await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
       }
+      const preFittedMultiImgs = imgs.map((img) => buildObjectFitDataUrl(img, window));
 
       const layoutMetrics = measureDocumentLayout(cleanEl, pageHeightPx);
       const slices = computeSmartPageSlices({
@@ -892,7 +1045,7 @@ export async function exportToPdf(
           imageTimeout: 15000,
           scrollX: 0,
           scrollY: 0,
-          onclone: sanitizeClonedColors,
+          onclone: (clonedDoc, clonedEl) => prepareClonedDocument(clonedDoc, clonedEl, preFittedMultiImgs),
         });
 
         // Paint crisp white sheet + continuous vertical accents/sidebars across full page height

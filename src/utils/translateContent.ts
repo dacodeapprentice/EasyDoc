@@ -1,5 +1,10 @@
 import { DocumentType } from '../types/document';
 import { TemplateDefaultMap } from '../data/defaultData';
+import {
+  isBrowserTranslatorSupported,
+  translateWithBrowserTranslator,
+} from './browserTranslator';
+import { SKIPPED_KEYS } from './translationFields';
 
 export interface TargetLanguageOption {
   code: string;
@@ -23,29 +28,6 @@ export const TARGET_LANGUAGES: TargetLanguageOption[] = [
   { code: 'zh', label: '中文 (Simplified Chinese)', apiName: 'Simplified Chinese', flag: '🇨🇳' },
   { code: 'ar', label: 'العربية (Arabic)', apiName: 'Arabic', flag: '🇸🇦' },
 ];
-
-const SKIPPED_KEYS = new Set<string>([
-  'id',
-  'photoUrl',
-  'logoUrl',
-  'sealUrl',
-  'email',
-  'senderEmail',
-  'businessEmail',
-  'customerEmail',
-  'website',
-  'phone',
-  'senderPhone',
-  'date',
-  'surveyDate',
-  'issueDate',
-  'dateOfAward',
-  'censusCode',
-  'receiptNumber',
-  'certificateId',
-  'transactionRef',
-  'businessTaxId',
-]);
 
 function hasMeaningfulText(node: unknown): boolean {
   if (typeof node === 'string') {
@@ -80,30 +62,68 @@ export interface TranslateResult<T extends DocumentType> {
   translatedContent: TemplateDefaultMap[T];
   translatedCount: number;
   targetLanguage: string;
+  provider?: 'deepl' | 'gemini' | 'mymemory' | 'browser';
 }
 
 export async function translateDocumentContent<T extends DocumentType>(params: {
   docType: T;
   targetLanguage: string;
+  targetLanguageCode?: string;
   content: TemplateDefaultMap[T];
 }): Promise<TranslateResult<T>> {
-  const response = await fetch('/api/translate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(params),
-  });
+  const inferredCode =
+    params.targetLanguageCode ||
+    TARGET_LANGUAGES.find(
+      (opt) => opt.apiName.toLowerCase() === params.targetLanguage.trim().toLowerCase()
+    )?.code;
 
-  const data = await response.json().catch(() => null);
+  let serverErrorMessage: string | null = null;
 
-  if (!response.ok) {
-    const message =
+  try {
+    const response = await fetch('/api/translate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ...params,
+        ...(inferredCode ? { targetLanguageCode: inferredCode } : {}),
+      }),
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (response.ok) {
+      const typed = data as TranslateResult<T>;
+      if (typed.provider) {
+        console.info(`Translation completed using provider: ${typed.provider}`);
+      }
+      return typed;
+    }
+
+    serverErrorMessage =
       data && typeof data.error === 'string'
         ? data.error
         : `Translation request failed (${response.status})`;
-    throw new Error(message);
+  } catch (err) {
+    serverErrorMessage =
+      err instanceof Error ? err.message : 'Unable to reach translation service.';
   }
 
-  return data as TranslateResult<T>;
+  // Automatic client-side keyless fallback on Chrome/Edge desktop if server providers fail
+  if (isBrowserTranslatorSupported()) {
+    try {
+      const browserResult = await translateWithBrowserTranslator({
+        targetLanguage: params.targetLanguage,
+        targetLanguageCode: inferredCode,
+        content: params.content,
+      });
+      console.info('Translation completed using provider: browser');
+      return browserResult;
+    } catch {
+      // Preserve server error message if browser Translator also cannot translate this pair
+    }
+  }
+
+  throw new Error(serverErrorMessage || 'Translation failed.');
 }

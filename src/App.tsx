@@ -413,6 +413,7 @@ export default function App() {
       const result = await translateDocumentContent({
         docType,
         targetLanguage: selectedOption.apiName,
+        targetLanguageCode: selectedOption.code,
         content: activeContent,
       });
       if (!preTranslationSnapshots[docType]) {

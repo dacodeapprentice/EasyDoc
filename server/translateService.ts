@@ -1,4 +1,28 @@
-import { GoogleGenAI } from '@google/genai';
+import {
+  translateFields as translateWithDeepL,
+  getDeepLUsage,
+  resolveDeepLBaseUrl,
+} from './providers/deepl.ts';
+import { translateFields as translateWithGemini } from './providers/gemini.ts';
+import { translateFields as translateWithMyMemory } from './providers/mymemory.ts';
+import {
+  ProviderTranslationError,
+  TranslateProviderId,
+  redactSecrets,
+} from './providers/types.ts';
+import {
+  SKIPPED_KEYS,
+  isNonTranslatableValue,
+  collectTranslatableFields,
+  setValueAtPath,
+} from '../src/utils/translationFields.ts';
+
+export {
+  SKIPPED_KEYS,
+  isNonTranslatableValue,
+  collectTranslatableFields,
+  setValueAtPath,
+};
 
 const ALLOWED_DOC_TYPES = new Set<string>([
   'cv',
@@ -8,210 +32,40 @@ const ALLOWED_DOC_TYPES = new Set<string>([
   'certificate',
 ]);
 
-const FORBIDDEN_PATH_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype']);
-
-export const SKIPPED_KEYS = new Set<string>([
-  'id',
-  'photoUrl',
-  'logoUrl',
-  'sealUrl',
-  'email',
-  'senderEmail',
-  'businessEmail',
-  'customerEmail',
-  'website',
-  'phone',
-  'senderPhone',
-  'date',
-  'surveyDate',
-  'issueDate',
-  'dateOfAward',
-  'censusCode',
-  'receiptNumber',
-  'certificateId',
-  'transactionRef',
-  'businessTaxId',
-]);
-
-export function isNonTranslatableValue(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  // Pure email
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return true;
-  // Pure URL
-  if (/^https?:\/\/\S+$/i.test(trimmed)) return true;
-  // Pure ISO date or ISO period without words (e.g. "2024-05-01" or "2020-01-01 – 2024-05-01")
-  if (/^\d{4}-\d{2}-\d{2}(\s*[–\-—to]+\s*\d{4}-\d{2}-\d{2})?$/.test(trimmed)) return true;
-  // Pure numbers / currency / phone numbers without letters
-  if (/^[\d\s+\-().,/:%$€£]+$/.test(trimmed)) return true;
-  return false;
+export interface TranslateServiceEnv {
+  DEEPL_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  TRANSLATE_PROVIDER_ORDER?: string;
+  DEEPL_API_URL?: string;
+  DEEPL_PT_VARIANT?: string;
+  DEEPL_EN_VARIANT?: string;
+  MYMEMORY_EMAIL?: string;
+  TRANSLATE_DIAG?: string;
 }
 
-export function collectTranslatableFields(
-  node: unknown,
-  currentPath: string,
-  out: Record<string, string>
-): void {
-  if (typeof node === 'string') {
-    if (currentPath && !isNonTranslatableValue(node)) {
-      out[currentPath] = node;
-    }
-    return;
+function normalizeSecretKey(value: string | undefined, placeholder: string): string | undefined {
+  const cleaned = value?.trim().replace(/^['"]|['"]$/g, '');
+  if (!cleaned || cleaned === placeholder) {
+    return undefined;
   }
+  return cleaned;
+}
 
-  if (Array.isArray(node)) {
-    node.forEach((item, index) => {
-      collectTranslatableFields(item, `${currentPath}.${index}`, out);
-    });
-    return;
+export function parseProviderOrder(rawOrder?: string): TranslateProviderId[] {
+  const defaultOrder: TranslateProviderId[] = ['deepl', 'gemini', 'mymemory'];
+  if (!rawOrder || !rawOrder.trim()) {
+    return defaultOrder;
   }
-
-  if (node && typeof node === 'object') {
-    for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
-      if (SKIPPED_KEYS.has(key) || FORBIDDEN_PATH_KEYS.has(key)) continue;
-      if (val === null || val === undefined || typeof val === 'number' || typeof val === 'boolean') {
-        continue;
-      }
-      const nextPath = currentPath ? `${currentPath}.${key}` : key;
-      collectTranslatableFields(val, nextPath, out);
+  const seen = new Set<TranslateProviderId>();
+  const parsed: TranslateProviderId[] = [];
+  for (const token of rawOrder.split(',')) {
+    const clean = token.trim().toLowerCase();
+    if ((clean === 'deepl' || clean === 'gemini' || clean === 'mymemory') && !seen.has(clean)) {
+      seen.add(clean);
+      parsed.push(clean);
     }
   }
-}
-
-export function setValueAtPath(target: unknown, dotPath: string, value: string): void {
-  const parts = dotPath.split('.');
-  if (parts.some((part) => FORBIDDEN_PATH_KEYS.has(part))) return;
-
-  let cursor: any = target;
-
-  for (let i = 0; i < parts.length - 1; i++) {
-    const key = parts[i];
-    if (cursor == null || typeof cursor !== 'object') return;
-    if (!Object.prototype.hasOwnProperty.call(cursor, key)) return;
-    cursor = cursor[key];
-  }
-
-  const lastKey = parts[parts.length - 1];
-  if (
-    cursor != null &&
-    typeof cursor === 'object' &&
-    Object.prototype.hasOwnProperty.call(cursor, lastKey) &&
-    typeof cursor[lastKey] === 'string'
-  ) {
-    cursor[lastKey] = value;
-  }
-}
-
-export function chunkTranslatableFields(
-  fields: Record<string, string>,
-  maxKeysPerChunk = 25,
-  maxCharsPerChunk = 6000
-): Array<Record<string, string>> {
-  const entries = Object.entries(fields);
-  if (entries.length === 0) return [];
-
-  const chunks: Array<Record<string, string>> = [];
-  let currentChunk: Record<string, string> = {};
-  let currentKeyCount = 0;
-  let currentCharCount = 0;
-
-  for (const [key, value] of entries) {
-    const entryChars = key.length + value.length + 12;
-    if (
-      currentKeyCount > 0 &&
-      (currentKeyCount >= maxKeysPerChunk || currentCharCount + entryChars > maxCharsPerChunk)
-    ) {
-      chunks.push(currentChunk);
-      currentChunk = {};
-      currentKeyCount = 0;
-      currentCharCount = 0;
-    }
-    currentChunk[key] = value;
-    currentKeyCount += 1;
-    currentCharCount += entryChars;
-  }
-
-  if (currentKeyCount > 0) {
-    chunks.push(currentChunk);
-  }
-
-  return chunks;
-}
-
-export function buildTranslationSystemInstruction(targetLanguage: string): string {
-  const cleanLang = targetLanguage.trim();
-  return [
-    `You are a professional multilingual CV and business document translator.`,
-    `Translate all string values in the input JSON dictionary into ${cleanLang}.`,
-    `Strict rules:`,
-    `1. Return ONLY a valid JSON object containing the exact same keys as the input JSON.`,
-    `2. Translate job titles, professional summaries, work experience roles, responsibilities/highlights, skills, spoken language names/proficiency labels, academic degrees, locations/country names, and correspondence text naturally using idiomatic ${cleanLang} terminology suitable for job applications and official documents.`,
-    `3. Keep people's personal names (such as fullName, senderName, recipientName, customerName, signatory names) and company/university proper names recognizable in their original spelling unless translating a generic descriptor word.`,
-    `4. Preserve any ISO dates (YYYY-MM-DD), numbers, symbols, punctuation, or formatting tokens inside strings, translating only surrounding words (for example "2021-03-01 – Present" -> keep "2021-03-01 –" and translate "Present").`,
-    `5. Do not add extra keys, explanations, or markdown formatting.`,
-  ].join('\n');
-}
-
-export function extractErrorDetails(err: unknown): { status: number; message: string; code: string } {
-  const rawMessage = err instanceof Error ? err.message : String(err);
-  const lower = rawMessage.toLowerCase();
-
-  if (
-    lower.includes('401') ||
-    lower.includes('unauthenticated') ||
-    lower.includes('api_key_invalid') ||
-    lower.includes('api key not valid') ||
-    lower.includes('permission_denied') ||
-    lower.includes('403')
-  ) {
-    return {
-      status: 403,
-      code: 'API_KEY_INVALID',
-      message: 'Invalid or missing Gemini API key. Check GEMINI_API_KEY in Settings > Secrets.',
-    };
-  }
-
-  if (lower.includes('429') || lower.includes('quota') || lower.includes('rate limit')) {
-    return {
-      status: 429,
-      code: 'RATE_LIMITED',
-      message: 'Translation rate limit reached. Please wait a moment and try again.',
-    };
-  }
-
-  if (lower.includes('404') || lower.includes('not_found')) {
-    return {
-      status: 502,
-      code: 'MODEL_NOT_FOUND',
-      message: 'Translation model is temporarily unavailable. Please try again shortly.',
-    };
-  }
-
-  return {
-    status: 500,
-    code: 'TRANSLATION_FAILED',
-    message: rawMessage || 'Failed to translate document content.',
-  };
-}
-
-function parseTranslationJson(rawText: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    parsed = JSON.parse(cleaned);
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Translation model returned an unexpected JSON structure.');
-  }
-
-  return parsed as Record<string, unknown>;
+  return parsed.length > 0 ? parsed : defaultOrder;
 }
 
 export type TranslateServiceResult =
@@ -222,6 +76,7 @@ export type TranslateServiceResult =
         translatedContent: Record<string, unknown>;
         translatedCount: number;
         targetLanguage: string;
+        provider: TranslateProviderId;
       };
     }
   | {
@@ -229,29 +84,41 @@ export type TranslateServiceResult =
       status: number;
       error: string;
       code: string;
+      details?: string;
     };
 
+function providerDisplayName(id: TranslateProviderId): string {
+  if (id === 'deepl') return 'DeepL';
+  if (id === 'gemini') return 'Gemini';
+  return 'MyMemory (Keyless)';
+}
+
 export async function translateDocumentRequest(params: {
-  apiKey: string | undefined;
+  apiKey?: string;
+  deeplApiKey?: string;
+  env?: TranslateServiceEnv;
+  retryBaseDelayMs?: number;
+  requestTimeoutMs?: number;
   body: unknown;
 }): Promise<TranslateServiceResult> {
-  try {
-    const apiKey = params.apiKey;
-    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-      return {
-        ok: false,
-        status: 500,
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
-        code: 'MISSING_API_KEY',
-      };
-    }
+  const envSource: TranslateServiceEnv = params.env ?? process.env;
+  const deeplKey = normalizeSecretKey(
+    params.deeplApiKey ?? envSource.DEEPL_API_KEY,
+    'MY_DEEPL_API_KEY'
+  );
+  const geminiKey = normalizeSecretKey(
+    params.apiKey ?? envSource.GEMINI_API_KEY,
+    'MY_GEMINI_API_KEY'
+  );
+  const knownSecrets = [deeplKey, geminiKey];
 
+  try {
     const payload =
       params.body && typeof params.body === 'object' && !Array.isArray(params.body)
         ? (params.body as Record<string, unknown>)
         : {};
 
-    const { docType, targetLanguage, content } = payload;
+    const { docType, targetLanguage, targetLanguageCode, content } = payload;
 
     if (
       typeof docType !== 'string' ||
@@ -259,6 +126,8 @@ export async function translateDocumentRequest(params: {
       typeof targetLanguage !== 'string' ||
       !targetLanguage.trim() ||
       targetLanguage.trim().length > 80 ||
+      (targetLanguageCode !== undefined &&
+        (typeof targetLanguageCode !== 'string' || targetLanguageCode.trim().length > 20)) ||
       !content ||
       typeof content !== 'object' ||
       Array.isArray(content)
@@ -284,73 +153,212 @@ export async function translateDocumentRequest(params: {
       };
     }
 
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
+    const providerOrder = parseProviderOrder(envSource.TRANSLATE_PROVIDER_ORDER);
+    const activeProviders = providerOrder.filter((id) => {
+      if (id === 'deepl') return Boolean(deeplKey);
+      if (id === 'gemini') return Boolean(geminiKey);
+      return true; // 'mymemory' requires no API key
     });
 
+    if (activeProviders.length === 0) {
+      return {
+        ok: false,
+        status: 500,
+        error:
+          'No translation provider API key is configured on the server. Add DEEPL_API_KEY or GEMINI_API_KEY in Vercel (Settings → Environment Variables, then redeploy) or AI Studio (Settings → Secrets).',
+        code: 'MISSING_API_KEY',
+      };
+    }
+
     const cleanTargetLanguage = targetLanguage.trim();
-    const systemInstruction = buildTranslationSystemInstruction(cleanTargetLanguage);
-    const chunks = chunkTranslatableFields(translatableFields);
+    const cleanTargetCode =
+      typeof targetLanguageCode === 'string' && targetLanguageCode.trim()
+        ? targetLanguageCode.trim()
+        : undefined;
 
-    const mergedTranslations: Record<string, unknown> = {};
+    const attempts: Array<{
+      provider: TranslateProviderId;
+      label: string;
+      error: ProviderTranslationError;
+    }> = [];
 
-    for (const chunk of chunks) {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: JSON.stringify(chunk),
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-        },
-      });
+    const contactEmail = envSource.MYMEMORY_EMAIL?.trim().replace(/^['"]|['"]$/g, '') || undefined;
 
-      const rawText = response.text;
-      if (!rawText) {
+    for (let i = 0; i < activeProviders.length; i++) {
+      const providerId = activeProviders[i];
+      try {
+        let mergedTranslations: Record<string, string>;
+        if (providerId === 'deepl') {
+          mergedTranslations = await translateWithDeepL(translatableFields, {
+            apiKey: deeplKey!,
+            docType,
+            targetLanguage: cleanTargetLanguage,
+            targetLanguageCode: cleanTargetCode,
+            apiUrl: envSource.DEEPL_API_URL,
+            ptVariant: envSource.DEEPL_PT_VARIANT,
+            enVariant: envSource.DEEPL_EN_VARIANT,
+            retryBaseDelayMs: params.retryBaseDelayMs,
+            requestTimeoutMs: params.requestTimeoutMs,
+          });
+        } else if (providerId === 'gemini') {
+          mergedTranslations = await translateWithGemini(translatableFields, {
+            apiKey: geminiKey!,
+            docType,
+            targetLanguage: cleanTargetLanguage,
+            targetLanguageCode: cleanTargetCode,
+            retryBaseDelayMs: params.retryBaseDelayMs,
+            requestTimeoutMs: params.requestTimeoutMs,
+          });
+        } else {
+          mergedTranslations = await translateWithMyMemory(translatableFields, {
+            apiKey: '',
+            docType,
+            targetLanguage: cleanTargetLanguage,
+            targetLanguageCode: cleanTargetCode,
+            ptVariant: envSource.DEEPL_PT_VARIANT,
+            enVariant: envSource.DEEPL_EN_VARIANT,
+            contactEmail,
+            retryBaseDelayMs: params.retryBaseDelayMs,
+            requestTimeoutMs: params.requestTimeoutMs,
+          });
+        }
+
+        const updatedContent = structuredClone(content) as Record<string, unknown>;
+        let translatedCount = 0;
+
+        for (const key of keys) {
+          const translatedValue = mergedTranslations[key];
+          if (typeof translatedValue === 'string' && translatedValue.trim().length > 0) {
+            setValueAtPath(updatedContent, key, translatedValue.trim());
+            translatedCount += 1;
+          }
+        }
+
+        if (translatedCount === 0) {
+          throw new ProviderTranslationError({
+            provider: providerId,
+            status: 400,
+            code: 'NO_TRANSLATIONS',
+            reason: 'no text could be translated',
+            message:
+              'No text could be translated. The content may only contain names, dates or technical terms.',
+            fallbackable: true,
+          });
+        }
+
         return {
-          ok: false,
-          status: 502,
-          error: 'Empty response received from translation model.',
-          code: 'EMPTY_MODEL_RESPONSE',
+          ok: true,
+          status: 200,
+          data: {
+            translatedContent: updatedContent,
+            translatedCount,
+            targetLanguage: cleanTargetLanguage,
+            provider: providerId,
+          },
         };
-      }
+      } catch (err) {
+        const providerErr =
+          err instanceof ProviderTranslationError
+            ? err
+            : new ProviderTranslationError({
+                provider: providerId,
+                status: 500,
+                code: 'TRANSLATION_FAILED',
+                reason: redactSecrets(
+                  err instanceof Error ? err.message : String(err),
+                  knownSecrets
+                ).slice(0, 120),
+                message: redactSecrets(
+                  err instanceof Error ? err.message : 'Failed to translate document content.',
+                  knownSecrets
+                ),
+                fallbackable: true,
+              });
 
-      const parsedChunk = parseTranslationJson(rawText);
-      Object.assign(mergedTranslations, parsedChunk);
+        attempts.push({
+          provider: providerId,
+          label: providerDisplayName(providerId),
+          error: providerErr,
+        });
+
+        if (i < activeProviders.length - 1) {
+          console.warn(`[translate] provider=${providerId} code=${providerErr.code}`);
+        }
+      }
     }
 
-    const updatedContent = structuredClone(content) as Record<string, unknown>;
-    let translatedCount = 0;
+    const lastAttempt = attempts[attempts.length - 1];
+    const combinedDetails = redactSecrets(
+      attempts.map((a) => `${a.label}: ${a.error.reason}`).join('; '),
+      knownSecrets
+    );
+    const lastMessage = redactSecrets(lastAttempt.error.message, knownSecrets);
+    const finalError =
+      attempts.length > 1 ? `${lastMessage} (${combinedDetails})` : lastMessage;
 
-    for (const key of keys) {
-      const translatedValue = mergedTranslations[key];
-      if (typeof translatedValue === 'string' && translatedValue.trim().length > 0) {
-        setValueAtPath(updatedContent, key, translatedValue.trim());
-        translatedCount += 1;
-      }
-    }
-
-    return {
-      ok: true,
-      status: 200,
-      data: {
-        translatedContent: updatedContent,
-        translatedCount,
-        targetLanguage: cleanTargetLanguage,
-      },
-    };
-  } catch (err) {
-    const details = extractErrorDetails(err);
-    console.error('Translation service error:', err);
     return {
       ok: false,
-      status: details.status,
-      error: details.message,
-      code: details.code,
+      status: lastAttempt.error.status,
+      error: finalError,
+      code: lastAttempt.error.code,
+      details: combinedDetails,
+    };
+  } catch (err) {
+    const safeMsg = redactSecrets(
+      err instanceof Error ? err.message : 'Failed to translate document content.',
+      knownSecrets
+    );
+    console.error('Translation service error:', safeMsg);
+    return {
+      ok: false,
+      status: 500,
+      error: safeMsg,
+      code: 'TRANSLATION_FAILED',
     };
   }
+}
+
+export async function getTranslateDiagnostics(env: TranslateServiceEnv = process.env) {
+  const deeplKey = normalizeSecretKey(env.DEEPL_API_KEY, 'MY_DEEPL_API_KEY');
+  const geminiKey = normalizeSecretKey(env.GEMINI_API_KEY, 'MY_GEMINI_API_KEY');
+  const providerOrder = parseProviderOrder(env.TRANSLATE_PROVIDER_ORDER);
+
+  const deeplConfigured = Boolean(deeplKey);
+  const geminiConfigured = Boolean(geminiKey);
+
+  const deeplUsage = deeplKey
+    ? await getDeepLUsage({
+        apiKey: deeplKey,
+        apiUrl: env.DEEPL_API_URL,
+      })
+    : null;
+
+  return {
+    ok: true,
+    providerOrder,
+    providersConfigured: {
+      deepl: deeplConfigured,
+      gemini: geminiConfigured,
+      mymemory: true,
+    },
+    deepl: {
+      configured: deeplConfigured,
+      baseUrl: deeplKey ? resolveDeepLBaseUrl(deeplKey, env.DEEPL_API_URL) : null,
+      variants: {
+        en: env.DEEPL_EN_VARIANT?.trim().toUpperCase() === 'EN-US' ? 'EN-US' : 'EN-GB',
+        pt: env.DEEPL_PT_VARIANT?.trim().toUpperCase() === 'PT-BR' ? 'PT-BR' : 'PT-PT',
+      },
+      usage: deeplUsage,
+    },
+    gemini: {
+      configured: geminiConfigured,
+      model: 'gemini-4-hydrogen',
+      apiVersion: 'v1beta',
+    },
+    mymemory: {
+      configured: true,
+      keyless: true,
+      emailConfigured: Boolean(env.MYMEMORY_EMAIL?.trim()),
+    },
+  };
 }

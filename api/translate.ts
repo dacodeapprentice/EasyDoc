@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { translateDocumentRequest } from '../server/translateService.ts';
+import { getTranslateDiagnostics, translateDocumentRequest } from '../server/translateService.ts';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
@@ -76,14 +76,28 @@ export default async function handler(
   res: VercelCompatibleResponse
 ): Promise<void> {
   if (req.method === 'OPTIONS') {
-    res.setHeader('Allow', 'POST, OPTIONS');
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
     res.statusCode = 204;
     res.end();
     return;
   }
 
+  if (req.method === 'GET') {
+    const reqUrl = new URL(req.url || '/api/translate', 'http://localhost');
+    if (process.env.TRANSLATE_DIAG !== 'true' || reqUrl.searchParams.get('diag') !== '1') {
+      sendJson(res, 404, {
+        error: 'Not found.',
+        code: 'NOT_FOUND',
+      });
+      return;
+    }
+    const diag = await getTranslateDiagnostics(process.env);
+    sendJson(res, 200, diag);
+    return;
+  }
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST, OPTIONS');
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
     sendJson(res, 405, {
       error: 'Method not allowed. Use POST.',
       code: 'METHOD_NOT_ALLOWED',
@@ -104,7 +118,7 @@ export default async function handler(
   }
 
   const result = await translateDocumentRequest({
-    apiKey: process.env.GEMINI_API_KEY,
+    env: process.env,
     body: parsedBody,
   });
 
@@ -114,6 +128,7 @@ export default async function handler(
     sendJson(res, result.status, {
       error: result.error,
       code: result.code,
+      ...(result.details ? { details: result.details } : {}),
     });
   }
 }
