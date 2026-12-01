@@ -38,8 +38,6 @@ interface StyleCustomizerProps {
   docType: DocumentType;
   style: DocumentStyle;
   onChange: (updated: DocumentStyle) => void;
-  hasPickedDesign: boolean;
-  onSelectDesign: () => void;
   lang?: LanguageCode;
 }
 
@@ -623,8 +621,6 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
   docType,
   style,
   onChange,
-  hasPickedDesign,
-  onSelectDesign,
   lang = 'en',
 }) => {
   const t = (k: string) => getTranslation(lang, k);
@@ -713,7 +709,6 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
       monoFont: preset.defaultMonoFont,
       fontFamily: preset.defaultBodyFont,
     });
-    onSelectDesign();
   };
 
   const handleSelectPaperPreset = (paperId: PaperSizeId) => {
@@ -897,11 +892,9 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
           <span className="font-semibold text-zinc-700 uppercase tracking-wider text-xs">
             {t('design_choose_title')}
           </span>
-          {hasPickedDesign && (
-            <span className="text-[11px] font-medium text-blue-600 truncate">
-              {t(activeDesignMeta.nameKey)}
-            </span>
-          )}
+          <span className="text-[11px] font-medium text-blue-600 truncate">
+            {t(activeDesignMeta.nameKey)}
+          </span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5">
@@ -919,12 +912,10 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
                 type="button"
                 onClick={() => handleChooseDesign(preset.id)}
                 title={`${t(docDesignMeta.nameKey)} — ${t(docDesignMeta.descriptionKey)}`}
-                aria-pressed={isSelected && hasPickedDesign}
+                aria-pressed={isSelected}
                 className={`group flex flex-col items-center p-1.5 rounded-xl border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  isSelected && hasPickedDesign
+                  isSelected
                     ? 'border-blue-600 bg-blue-50/60 shadow-xs'
-                    : isSelected
-                    ? 'border-zinc-400 bg-zinc-50 hover:border-blue-500'
                     : 'border-zinc-200 bg-white hover:border-zinc-300 hover:bg-zinc-50/70'
                 }`}
               >
@@ -936,7 +927,7 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
                     tintColor={previewTheme.primaryLight}
                     inkColor={previewTheme.textHeader}
                   />
-                  {isSelected && hasPickedDesign && (
+                  {isSelected && (
                     <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-xs">
                       <Check className="w-2.5 h-2.5" />
                     </span>
@@ -944,7 +935,7 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
                 </div>
                 <span
                   className={`mt-1.5 text-[10px] font-semibold truncate w-full text-center ${
-                    isSelected && hasPickedDesign ? 'text-blue-700' : 'text-zinc-700'
+                    isSelected ? 'text-blue-700' : 'text-zinc-700'
                   }`}
                 >
                   {t(docDesignMeta.shortLabelKey)}
@@ -954,23 +945,14 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
           })}
         </div>
 
-        {hasPickedDesign ? (
-          <p className="mt-2 text-[11px] text-zinc-500 leading-snug">
-            <strong className="text-zinc-800 font-semibold">{t(activeDesignMeta.nameKey)}:</strong>{' '}
-            {t(activeDesignMeta.descriptionKey)}
-          </p>
-        ) : (
-          <div className="mt-3 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 p-3.5 text-center">
-            <p className="text-xs font-medium text-zinc-700">
-              {t('design_choose_prompt')}
-            </p>
-          </div>
-        )}
+        <p className="mt-2 text-[11px] text-zinc-500 leading-snug">
+          <strong className="text-zinc-800 font-semibold">{t(activeDesignMeta.nameKey)}:</strong>{' '}
+          {t(activeDesignMeta.descriptionKey)}
+        </p>
       </div>
 
-      {/* STEP 2: Refinement Settings (Revealed Once a Document Design is Chosen) */}
-      {hasPickedDesign && (
-        <div className="space-y-5 pt-1">
+      {/* Refinement Settings (Paper Size, Color Palette & Typography) */}
+      <div className="space-y-5 pt-1">
           {/* 1. Size Choice + Responsive Custom Size (with mm & px display + px unit option) */}
           <div className="pt-4 border-t border-zinc-200">
             <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -1398,7 +1380,6 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
             </ul>
           </div>
         </div>
-      )}
     </div>
   );
 };

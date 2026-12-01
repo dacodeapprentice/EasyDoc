@@ -50,8 +50,6 @@ import {
   ZoomOut,
   Maximize2,
   CheckCircle,
-  Eye,
-  PenLine,
   Loader2,
   AlertCircle,
   RefreshCw,
@@ -59,7 +57,6 @@ import {
   X,
 } from 'lucide-react';
 
-type SidebarTab = 'inputs' | 'style';
 type AppView = 'home' | 'editor';
 
 interface ErrorBoundaryProps {
@@ -128,9 +125,6 @@ export default function App() {
   // Active Structural Template & Mounted Common Style Assets
   const [docType, setDocType] = useState<DocumentType>('cv');
   const [style, setStyle] = useState<DocumentStyle>(DEFAULT_STYLE);
-  const [hasPickedDesign, setHasPickedDesign] = useState<boolean>(false);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('inputs');
-  const [mobileView, setMobileView] = useState<'editor' | 'preview'>('editor');
   const [lang, setLang] = useState<LanguageCode>('en');
 
   // Canonical Template Content Store
@@ -160,6 +154,8 @@ export default function App() {
 
   const documentWrapperRef = useRef<HTMLDivElement>(null);
   const documentCanvasRef = useRef<HTMLDivElement>(null);
+  const sidebarScrollRef = useRef<HTMLDivElement>(null);
+  const documentDesignSectionRef = useRef<HTMLElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const baselineSnapshotRef = useRef<string>('');
   const t = (key: string) => getTranslation(lang, key);
@@ -193,7 +189,6 @@ export default function App() {
     if (saved.currentType) setDocType(saved.currentType);
     if (saved.style) setStyle(saved.style);
     if (saved.lang) setLang(saved.lang);
-    setHasPickedDesign(Boolean(saved.style));
 
     const nextContents: TemplateDefaultMap = {
       cv: saved.cvData || getDefaultTemplateContent('cv'),
@@ -249,16 +244,46 @@ export default function App() {
     };
   }, []);
 
-  // 3. Dynamic Fit to Screen calculation
+  // 3. Dynamic Fit to Screen calculation (scales cleanly for mobile 9:16 and desktop)
+  const computeFitZoom = useCallback(
+    (maxDesktopScale = 1.25) => {
+      if (typeof window === 'undefined') return 0.95;
+      const screenW = window.innerWidth;
+      const screenH = window.innerHeight;
+
+      if (screenW < 1024) {
+        const wrapperW =
+          documentWrapperRef.current && documentWrapperRef.current.clientWidth > 0
+            ? documentWrapperRef.current.clientWidth
+            : screenW - 22;
+        const availableW = Math.max(180, wrapperW - 16);
+        const maxStageH = Math.min(520, Math.max(260, Math.round(screenH * 0.56)));
+        const availableH = Math.max(220, maxStageH - 20);
+        const widthScale = availableW / currentPaperSpec.widthPx;
+        const heightScale = availableH / currentPaperSpec.heightPx;
+        return Math.min(1.4, Math.max(0.08, Number(Math.min(widthScale, heightScale).toFixed(2))));
+      }
+
+      if (documentWrapperRef.current && documentWrapperRef.current.clientWidth > 0) {
+        const available = documentWrapperRef.current.clientWidth - 48;
+        return Math.min(
+          maxDesktopScale,
+          Math.max(0.08, Number((available / currentPaperSpec.widthPx).toFixed(2)))
+        );
+      }
+
+      const approxPreviewW = Math.max(400, screenW - 560);
+      return Math.min(
+        maxDesktopScale,
+        Math.max(0.08, Number((approxPreviewW / currentPaperSpec.widthPx).toFixed(2)))
+      );
+    },
+    [currentPaperSpec.widthPx, currentPaperSpec.heightPx]
+  );
+
   const handleFitToScreen = useCallback(() => {
-    if (!documentWrapperRef.current) return;
-    const availableWidth = documentWrapperRef.current.clientWidth - 24;
-    const fitScale = Math.min(
-      2.2,
-      Math.max(0.08, Number((availableWidth / currentPaperSpec.widthPx).toFixed(2)))
-    );
-    setZoomLevel(fitScale);
-  }, [currentPaperSpec.widthPx]);
+    setZoomLevel(computeFitZoom(2.2));
+  }, [computeFitZoom]);
 
   const resetActiveTemplateState = useCallback((type: DocumentType) => {
     const freshContent = getDefaultTemplateContent(type);
@@ -268,7 +293,6 @@ export default function App() {
     };
     updateTemplateContent(type, freshContent);
     setStyle(freshStyle);
-    setHasPickedDesign(false);
     setPreTranslationSnapshots((prev) => {
       const next = { ...prev };
       delete next[type];
@@ -288,10 +312,11 @@ export default function App() {
     setDocType(selectedType);
     const { freshContent, freshStyle } = resetActiveTemplateState(selectedType);
     baselineSnapshotRef.current = serializeDocumentSnapshot(selectedType, freshContent, freshStyle);
-    setSidebarTab('inputs');
-    setMobileView('editor');
     setView('editor');
     window.scrollTo({ top: 0, behavior: 'auto' });
+    setTimeout(() => {
+      if (sidebarScrollRef.current) sidebarScrollRef.current.scrollTop = 0;
+    }, 0);
   };
 
   const scrollToTemplatePicker = () => {
@@ -460,8 +485,10 @@ export default function App() {
       const data = await loadProjectFromFile();
       applySavedPayload(data);
       setView('editor');
-      setSidebarTab('inputs');
       window.scrollTo({ top: 0, behavior: 'auto' });
+      setTimeout(() => {
+        if (sidebarScrollRef.current) sidebarScrollRef.current.scrollTop = 0;
+      }, 0);
       showToast(t('pdf_restored_toast'));
     } catch (err: any) {
       if (err?.message === 'FILE_PICKER_CANCELLED' || err?.message === 'No file selected') {
@@ -477,52 +504,15 @@ export default function App() {
     }
   };
 
-  // Auto-fit zoom on mount, window resize, paper size change, and when entering mobile preview or editor view
+  // Auto-fit zoom on mount, window resize, paper size change, and when entering editor view
   useEffect(() => {
     const updateFit = () => {
-      if (typeof window !== 'undefined') {
-        const screenW = window.innerWidth;
-        if (screenW < 1024) {
-          const available = screenW - 32;
-          const fitScale = Math.min(
-            1.4,
-            Math.max(0.08, Number((available / currentPaperSpec.widthPx).toFixed(2)))
-          );
-          setZoomLevel(fitScale);
-        } else if (documentWrapperRef.current && documentWrapperRef.current.clientWidth > 0) {
-          const available = documentWrapperRef.current.clientWidth - 48;
-          const fitScale = Math.min(
-            1.25,
-            Math.max(0.08, Number((available / currentPaperSpec.widthPx).toFixed(2)))
-          );
-          setZoomLevel(fitScale);
-        } else {
-          const approxPreviewW = Math.max(400, screenW - 560);
-          const fitScale = Math.min(
-            1.25,
-            Math.max(0.08, Number((approxPreviewW / currentPaperSpec.widthPx).toFixed(2)))
-          );
-          setZoomLevel(fitScale);
-        }
-      }
+      setZoomLevel(computeFitZoom(1.25));
     };
     updateFit();
     window.addEventListener('resize', updateFit);
     return () => window.removeEventListener('resize', updateFit);
-  }, [view, currentPaperSpec.widthPx]);
-
-  useEffect(() => {
-    if (view === 'editor' && mobileView === 'preview' && typeof window !== 'undefined') {
-      const available = window.innerWidth - 32;
-      if (available < currentPaperSpec.widthPx) {
-        const fit = Math.min(
-          1.4,
-          Math.max(0.08, Number((available / currentPaperSpec.widthPx).toFixed(2)))
-        );
-        setZoomLevel(fit);
-      }
-    }
-  }, [mobileView, view, currentPaperSpec.widthPx]);
+  }, [view, computeFitZoom]);
 
   // Measure true unscaled document height so the outer container scales cleanly with zoomLevel
   useEffect(() => {
@@ -548,7 +538,7 @@ export default function App() {
     return () => {
       observer.disconnect();
     };
-  }, [view, mobileView, docType, currentPaperSpec.id, currentPaperSpec.heightPx]);
+  }, [view, docType, currentPaperSpec.id, currentPaperSpec.heightPx]);
 
   // Toast / Hint popup shared across views
   const toastNode = toastState ? (
@@ -599,7 +589,7 @@ export default function App() {
 
   // STEP 2: Full Document Editor & Live Asset-Mounted Preview
   return (
-    <div className="min-h-screen lg:h-screen bg-zinc-100 text-zinc-900 flex flex-col font-sans-title w-full max-w-full overflow-x-hidden lg:overflow-hidden">
+    <div className="min-h-screen lg:h-screen bg-zinc-100 text-zinc-900 flex flex-col font-sans-title w-full max-w-full overflow-x-clip lg:overflow-hidden">
       {/* PDF Export Overlay Modal */}
       {isGeneratingPdf && (
         <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-[2px] flex items-center justify-center p-4">
@@ -636,44 +626,10 @@ export default function App() {
 
       {toastNode}
 
-      {/* Mobile View Toggle Bar */}
-      <div className="lg:hidden no-print bg-white border-b border-zinc-200 px-4 py-2 flex items-center justify-between w-full max-w-full">
-        <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-lg w-full">
-          <button
-            type="button"
-            onClick={() => setMobileView('editor')}
-            className={`flex-1 py-1.5 px-3 text-xs font-medium rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mobileView === 'editor'
-                ? 'bg-white text-zinc-900 shadow-xs'
-                : 'text-zinc-600 hover:text-zinc-900'
-            }`}
-          >
-            <PenLine className="w-3.5 h-3.5" />
-            <span>{t('editor_form')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileView('preview')}
-            className={`flex-1 py-1.5 px-3 text-xs font-medium rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mobileView === 'preview'
-                ? 'bg-white text-zinc-900 shadow-xs'
-                : 'text-zinc-600 hover:text-zinc-900'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>{t('document_preview')}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Workspace Layout */}
-      <main className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0 p-2.5 sm:p-4 lg:p-5 gap-4 w-full max-w-full">
-        {/* LEFT PANEL: Form Editor & Common Style Assets */}
-        <aside
-          className={`no-print w-full lg:w-[460px] xl:w-[500px] lg:flex-none bg-white border border-zinc-200 rounded-xl flex flex-col shrink-0 min-h-0 overflow-hidden transition-all ${
-            mobileView === 'preview' ? 'max-lg:hidden lg:flex' : 'flex'
-          }`}
-        >
+      {/* Main Workspace Layout: Single scrollable window on < lg (Preview -> Editor), Split pane on lg+ */}
+      <main className="flex-1 flex flex-col-reverse lg:flex-row lg:overflow-hidden lg:min-h-0 p-2.5 sm:p-4 lg:p-5 gap-4 w-full max-w-full">
+        {/* LEFT PANEL (Bottom on < lg): Form Editor & Common Style Assets */}
+        <aside className="no-print w-full lg:w-[460px] xl:w-[500px] lg:flex-none bg-white border border-zinc-200 rounded-xl flex flex-col shrink-0 lg:min-h-0 lg:overflow-hidden">
           {/* Active Document & Paper Size Context Bar */}
           <div className="px-4 py-2.5 border-b border-zinc-200 bg-white flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 min-w-0 text-xs">
@@ -683,8 +639,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setHasPickedDesign(true);
-                  setSidebarTab('style');
+                  documentDesignSectionRef.current?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start',
+                  });
                 }}
                 title={t('paper_size_title')}
                 className="font-mono-tabular tabular-nums text-blue-600 hover:text-blue-700 font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
@@ -694,70 +652,64 @@ export default function App() {
             </div>
           </div>
 
-          {/* Sidebar Tab Header */}
-          <div className="px-3.5 py-2 border-b border-zinc-200 flex items-center justify-between gap-2 bg-zinc-50/70 shrink-0">
-            <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-lg w-full">
-              <button
-                type="button"
-                onClick={() => setSidebarTab('inputs')}
-                className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  sidebarTab === 'inputs'
-                    ? 'bg-white text-zinc-900 shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5 text-blue-600" />
-                <span>{t('text_inputs')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSidebarTab('style')}
-                className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  sidebarTab === 'style'
-                    ? 'bg-white text-zinc-900 shadow-xs'
-                    : 'text-zinc-600 hover:text-zinc-900'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
-                <span>{t('colors_style')}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Sidebar Tab Content */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 custom-scrollbar">
-            {sidebarTab === 'inputs' && (
-              <div>
-                <ContentTranslatorBar
-                  lang={lang}
-                  targetLangCode={targetTranslateLang}
-                  onChangeTargetLang={(code) => {
-                    setTargetTranslateLang(code);
-                    setTranslationError(null);
-                  }}
-                  onTranslate={handleTranslateContent}
-                  onRestoreOriginal={handleRestorePreTranslation}
-                  hasOriginalSnapshot={Boolean(preTranslationSnapshots[docType])}
-                  lastTranslatedLabel={translatedLabels[docType] || null}
-                  isTranslating={isTranslating}
-                  errorMessage={translationError}
-                  onDismissError={() => setTranslationError(null)}
-                />
-                {renderTemplateForm(docType, contents, updateTemplateContent, lang)}
+          {/* Single Scrollable Sidebar Content: Group 1 (Text Inputs) -> Group 2 (Document Design) */}
+          <div
+            ref={sidebarScrollRef}
+            className="lg:flex-1 lg:overflow-y-auto p-4 sm:p-5 custom-scrollbar space-y-6"
+          >
+            {/* Group 1: Text Inputs */}
+            <section aria-labelledby="sidebar-group-inputs">
+              <div className="flex items-center gap-2 pb-2.5 mb-3.5 border-b border-zinc-200">
+                <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                <h2
+                  id="sidebar-group-inputs"
+                  className="text-xs font-bold uppercase tracking-wider text-zinc-900"
+                >
+                  {t('text_inputs')}
+                </h2>
               </div>
-            )}
 
-            {sidebarTab === 'style' && (
+              <ContentTranslatorBar
+                lang={lang}
+                targetLangCode={targetTranslateLang}
+                onChangeTargetLang={(code) => {
+                  setTargetTranslateLang(code);
+                  setTranslationError(null);
+                }}
+                onTranslate={handleTranslateContent}
+                onRestoreOriginal={handleRestorePreTranslation}
+                hasOriginalSnapshot={Boolean(preTranslationSnapshots[docType])}
+                lastTranslatedLabel={translatedLabels[docType] || null}
+                isTranslating={isTranslating}
+                errorMessage={translationError}
+                onDismissError={() => setTranslationError(null)}
+              />
+              {renderTemplateForm(docType, contents, updateTemplateContent, lang)}
+            </section>
+
+            {/* Group 2: Document Design */}
+            <section
+              ref={documentDesignSectionRef}
+              aria-labelledby="sidebar-group-design"
+              className="pt-5 border-t border-zinc-200 scroll-mt-16 lg:scroll-mt-4"
+            >
+              <div className="flex items-center gap-2 pb-2.5 mb-3.5 border-b border-zinc-200">
+                <SlidersHorizontal className="w-4 h-4 text-blue-600 shrink-0" />
+                <h2
+                  id="sidebar-group-design"
+                  className="text-xs font-bold uppercase tracking-wider text-zinc-900"
+                >
+                  {t('colors_style')}
+                </h2>
+              </div>
+
               <StyleCustomizer
                 docType={docType}
                 style={style}
                 onChange={setStyle}
-                hasPickedDesign={hasPickedDesign}
-                onSelectDesign={() => setHasPickedDesign(true)}
                 lang={lang}
               />
-            )}
+            </section>
           </div>
 
           {/* Sidebar Footer Bar */}
@@ -769,14 +721,10 @@ export default function App() {
           </div>
         </aside>
 
-        {/* RIGHT PANEL: Live Document Canvas & Zoom Controls */}
-        <section
-          className={`flex-1 flex flex-col min-h-0 min-w-0 bg-zinc-50 border border-zinc-200 rounded-xl overflow-hidden ${
-            mobileView === 'editor' ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
+        {/* RIGHT PANEL (Top on < lg): Live Document Canvas & Zoom Controls */}
+        <section className="flex-1 flex flex-col lg:min-h-0 min-w-0 bg-zinc-50 border border-zinc-200 rounded-xl overflow-hidden">
           {/* Canvas Sub-Header & Zoom Bar */}
-          <div className="no-print bg-white border-b border-zinc-200 px-4 py-2 flex items-center justify-between gap-3 shrink-0">
+          <div className="no-print bg-white border-b border-zinc-200 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
             <div className="flex items-center gap-2 text-xs text-zinc-500 min-w-0 truncate">
               <span className="font-semibold text-zinc-900 capitalize truncate">
                 {currentDocTitle}
@@ -794,23 +742,23 @@ export default function App() {
             </div>
 
             {/* Zoom Controls */}
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setZoomLevel((z) => Math.max(0.08, Number((z - 0.1).toFixed(2))))}
-                className="h-8 w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="h-8 w-7 sm:w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 title={t('zoom_out')}
                 aria-label={t('zoom_out')}
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
-              <span className="text-xs font-mono-tabular tabular-nums w-11 text-center text-zinc-600 font-medium">
+              <span className="text-xs font-mono-tabular tabular-nums w-10 sm:w-11 text-center text-zinc-600 font-medium">
                 {Math.round(zoomLevel * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => setZoomLevel((z) => Math.min(2.5, Number((z + 0.1).toFixed(2))))}
-                className="h-8 w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="h-8 w-7 sm:w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 title={t('zoom_in')}
                 aria-label={t('zoom_in')}
               >
@@ -819,7 +767,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setZoomLevel(1.0)}
-                className="h-8 text-xs px-2.5 text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="h-8 text-xs px-2 sm:px-2.5 text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 title={t('zoom_reset_100')}
               >
                 100%
@@ -827,7 +775,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleFitToScreen}
-                className="h-8 w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                className="h-8 w-7 sm:w-8 inline-flex items-center justify-center text-zinc-600 hover:text-zinc-900 rounded-md hover:bg-zinc-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 title={t('fit_screen')}
                 aria-label={t('fit_screen')}
               >
@@ -839,7 +787,7 @@ export default function App() {
           {/* Document Stage (Centering & Scaling Area) */}
           <div
             ref={documentWrapperRef}
-            className="flex-1 overflow-x-auto overflow-y-auto p-2 sm:p-6 lg:p-8 flex justify-center items-start custom-scrollbar w-full max-w-full"
+            className="lg:flex-1 overflow-x-auto overflow-y-auto max-lg:max-h-[58svh] p-2 sm:p-6 lg:p-8 flex justify-center items-start custom-scrollbar w-full max-w-full"
           >
             {/* Outer container matching exact scaled dimensions */}
             <div
