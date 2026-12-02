@@ -5,6 +5,7 @@ import { TEMPLATE_LIST } from '../data/templateRegistry';
 import {
   ArrowRight,
   ArrowDown,
+  ChevronDown,
   FolderOpen,
 } from 'lucide-react';
 
@@ -41,12 +42,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   return (
     <div className="min-h-screen bg-zinc-100 text-zinc-900 flex flex-col font-sans-title w-full max-w-full overflow-x-hidden">
       {/* Top Navigation Bar */}
-      <header className="h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sm:gap-8 border-b border-zinc-200 bg-white sticky top-0 z-40 shrink-0 w-full">
+      <header className="h-14 px-2.5 min-[400px]:px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-2 min-[400px]:gap-4 sm:gap-8 border-b border-zinc-200 bg-white sticky top-0 z-40 shrink-0 w-full">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+          className="text-base min-[400px]:text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
         >
           EasyDoc
         </button>
@@ -73,25 +74,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </nav>
 
         {/* Zone 3: Language Switcher & Primary Action */}
-        <div className="flex items-center gap-2 shrink-0">
-          <select
-            value={currentLang}
-            onChange={(e) => onChangeLang(e.target.value as LanguageCode)}
-            className="h-9 bg-white hover:bg-zinc-50 text-zinc-900 text-xs font-medium px-2.5 rounded-lg border border-zinc-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
-            title={t('change_language')}
-            aria-label={t('change_language')}
-          >
-            {(Object.keys(LANGUAGES) as LanguageCode[]).map((code) => (
-              <option key={code} value={code} className="text-zinc-900 bg-white">
-                {LANGUAGES[code].flag} {LANGUAGES[code].name}
-              </option>
-            ))}
-          </select>
+        <div className="flex items-center gap-1.5 min-[400px]:gap-2 shrink-0">
+          <div className="relative shrink-0 flex items-center max-[399px]:focus-within:ring-2 max-[399px]:focus-within:ring-blue-600 max-[399px]:rounded-lg">
+            <div
+              aria-hidden="true"
+              className="min-[400px]:hidden h-8 px-1.5 bg-white text-zinc-900 text-xs font-medium rounded-lg border border-zinc-200 inline-flex items-center gap-0.5 pointer-events-none"
+            >
+              <span className="text-sm leading-none">{LANGUAGES[currentLang].flag}</span>
+              <ChevronDown className="w-3 h-3 text-zinc-400" />
+            </div>
+            <select
+              value={currentLang}
+              onChange={(e) => onChangeLang(e.target.value as LanguageCode)}
+              className="max-[399px]:absolute max-[399px]:inset-0 max-[399px]:w-full max-[399px]:h-full max-[399px]:opacity-0 h-9 bg-white hover:bg-zinc-50 text-zinc-900 text-xs font-medium px-2.5 rounded-lg border border-zinc-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
+              title={t('change_language')}
+              aria-label={t('change_language')}
+            >
+              {(Object.keys(LANGUAGES) as LanguageCode[]).map((code) => (
+                <option key={code} value={code} className="text-zinc-900 bg-white">
+                  {LANGUAGES[code].flag} {LANGUAGES[code].name}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <button
             type="button"
             onClick={() => scrollToSection('template-picker')}
-            className="inline-flex h-9 items-center gap-1.5 px-3 sm:px-4 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            className="inline-flex h-8 min-[400px]:h-9 items-center gap-1.5 px-2.5 min-[400px]:px-3 sm:px-4 text-[11px] min-[400px]:text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
           >
             <span>{t('hero_cta_choose')}</span>
           </button>

@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Check,
+  ChevronDown,
   History,
   Maximize,
   Palette,
@@ -624,6 +625,15 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
   lang = 'en',
 }) => {
   const t = (k: string) => getTranslation(lang, k);
+  const [openPanels, setOpenPanels] = useState<{
+    paperSize: boolean;
+    colorPalette: boolean;
+    typography: boolean;
+  }>({
+    paperSize: false,
+    colorPalette: false,
+    typography: false,
+  });
   const [showCustomPaletteEditor, setShowCustomPaletteEditor] = useState<boolean>(
     style.themeId === 'custom'
   );
@@ -633,6 +643,13 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
   );
   const customCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusedDimFieldRef = useRef<'widthMm' | 'heightMm' | null>(null);
+
+  const togglePanel = (panel: 'paperSize' | 'colorPalette' | 'typography') => {
+    setOpenPanels((prev) => ({
+      ...prev,
+      [panel]: !prev[panel],
+    }));
+  };
 
   const resolvedAssets = resolveDocumentAssets(style);
   const activeDesignId = inferDesignFromLegacyStyle(style);
@@ -951,435 +968,539 @@ export const StyleCustomizer: React.FC<StyleCustomizerProps> = ({
         </p>
       </div>
 
-      {/* Refinement Settings (Paper Size, Color Palette & Typography) */}
-      <div className="space-y-5 pt-1">
-          {/* 1. Size Choice + Responsive Custom Size (with mm & px display + px unit option) */}
-          <div className="pt-4 border-t border-zinc-200">
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-1.5 font-semibold text-zinc-700 uppercase tracking-wider">
-                <Maximize className="w-3.5 h-3.5 text-blue-600" />
-                <span>{t('paper_size_title')}</span>
-              </div>
+      {/* Refinement Settings (Paper Size, Color Palette Maker & Typography - collapsed by default) */}
+      <div className="space-y-2.5 pt-2 border-t border-zinc-200">
+        {/* 1. Paper Size Collapsible Panel */}
+        <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('paperSize')}
+            aria-expanded={openPanels.paperSize}
+            aria-controls="design-panel-paper-size"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          >
+            <span className="flex items-center gap-1.5 font-semibold text-zinc-800 uppercase tracking-wider text-[11px] shrink-0">
+              <Maximize className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{t('paper_size_title')}</span>
+            </span>
+            <span className="flex items-center gap-1.5 min-w-0">
               <span className="text-[10.5px] font-mono-tabular tabular-nums text-zinc-500 truncate">
-                {resolvedAssets.paper.dimensionsLabel} · {resolvedAssets.paper.widthPx} × {resolvedAssets.paper.heightPx} px
+                {resolvedAssets.paper.name} · {resolvedAssets.paper.dimensionsLabel}
               </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {docPaperPresets.map((spec) => {
-                const isSelected = activePaperSize === spec.id;
-                return (
-                  <button
-                    key={spec.id}
-                    type="button"
-                    onClick={() => handleSelectPaperPreset(spec.id)}
-                    className={`p-2 rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                      isSelected
-                        ? 'border-blue-600 bg-blue-50/50 text-blue-700'
-                        : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold text-zinc-900 truncate">{spec.name}</div>
-                    <div className="text-[10px] text-zinc-500 font-mono-tabular tabular-nums mt-0.5">
-                      {spec.dimensionsLabel}
-                    </div>
-                    <div className="text-[9.5px] text-zinc-400 font-mono-tabular tabular-nums">
-                      {spec.widthPx} × {spec.heightPx} px
-                    </div>
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={() => handleSelectPaperPreset('custom')}
-                className={`p-2 rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  activePaperSize === 'custom'
-                    ? hasCustomSizeWarning
-                      ? 'border-red-500 bg-red-50/50 text-red-700'
-                      : 'border-blue-600 bg-blue-50/50 text-blue-700'
-                    : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+              <ChevronDown
+                className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform duration-150 ${
+                  openPanels.paperSize ? 'rotate-180' : ''
                 }`}
-              >
-                <div className="text-xs font-semibold text-zinc-900">{t('custom_size')}</div>
-                <div
-                  className={`text-[10px] font-mono-tabular tabular-nums mt-0.5 ${
-                    activePaperSize === 'custom' && hasCustomSizeWarning ? 'text-red-600 font-semibold' : 'text-zinc-500'
+              />
+            </span>
+          </button>
+
+          {openPanels.paperSize && (
+            <div
+              id="design-panel-paper-size"
+              className="px-3.5 pb-3.5 pt-2.5 border-t border-zinc-100 space-y-2.5"
+            >
+              <div className="flex items-center justify-end">
+                <span className="text-[10.5px] font-mono-tabular tabular-nums text-zinc-500 truncate">
+                  {resolvedAssets.paper.dimensionsLabel} · {resolvedAssets.paper.widthPx} × {resolvedAssets.paper.heightPx} px
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {docPaperPresets.map((spec) => {
+                  const isSelected = activePaperSize === spec.id;
+                  return (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      onClick={() => handleSelectPaperPreset(spec.id)}
+                      className={`p-2 rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/50 text-blue-700'
+                          : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-zinc-900 truncate">{spec.name}</div>
+                      <div className="text-[10px] text-zinc-500 font-mono-tabular tabular-nums mt-0.5">
+                        {spec.dimensionsLabel}
+                      </div>
+                      <div className="text-[9.5px] text-zinc-400 font-mono-tabular tabular-nums">
+                        {spec.widthPx} × {spec.heightPx} px
+                      </div>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectPaperPreset('custom')}
+                  className={`p-2 rounded-xl border text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    activePaperSize === 'custom'
+                      ? hasCustomSizeWarning
+                        ? 'border-red-500 bg-red-50/50 text-red-700'
+                        : 'border-blue-600 bg-blue-50/50 text-blue-700'
+                      : 'border-zinc-200 hover:border-zinc-300 bg-white text-zinc-700'
                   }`}
                 >
-                  {activePaperSize === 'custom'
-                    ? resolvedAssets.paper.dimensionsLabel
-                    : t('custom_size_any')}
-                </div>
-                <div className="text-[9.5px] text-zinc-400 font-mono-tabular tabular-nums">
-                  {activePaperSize === 'custom'
-                    ? `${resolvedAssets.paper.widthPx} × ${resolvedAssets.paper.heightPx} px`
-                    : t('custom_size_range_hint')}
-                </div>
-              </button>
-            </div>
+                  <div className="text-xs font-semibold text-zinc-900">{t('custom_size')}</div>
+                  <div
+                    className={`text-[10px] font-mono-tabular tabular-nums mt-0.5 ${
+                      activePaperSize === 'custom' && hasCustomSizeWarning ? 'text-red-600 font-semibold' : 'text-zinc-500'
+                    }`}
+                  >
+                    {activePaperSize === 'custom'
+                      ? resolvedAssets.paper.dimensionsLabel
+                      : t('custom_size_any')}
+                  </div>
+                  <div className="text-[9.5px] text-zinc-400 font-mono-tabular tabular-nums">
+                    {activePaperSize === 'custom'
+                      ? `${resolvedAssets.paper.widthPx} × ${resolvedAssets.paper.heightPx} px`
+                      : t('custom_size_range_hint')}
+                  </div>
+                </button>
+              </div>
 
-            {activePaperSize === 'custom' && (
-              <div
-                className={`mt-2.5 p-3 rounded-xl border space-y-2.5 transition-colors ${
-                  hasCustomSizeWarning
-                    ? 'border-red-300 bg-red-50/40'
-                    : 'border-zinc-200 bg-zinc-50/70'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 p-0.5 bg-zinc-200/70 rounded-lg">
-                    {(['mm', 'in', 'px'] as const).map((unitOpt) => (
-                      <button
-                        key={unitOpt}
-                        type="button"
-                        onClick={() => handleToggleUnit(unitOpt)}
-                        className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
-                          activeUnit === unitOpt
-                            ? 'bg-white text-zinc-900 shadow-xs'
-                            : 'text-zinc-600 hover:text-zinc-900'
+              {activePaperSize === 'custom' && (
+                <div
+                  className={`mt-2.5 p-3 rounded-xl border space-y-2.5 transition-colors ${
+                    hasCustomSizeWarning
+                      ? 'border-red-300 bg-red-50/40'
+                      : 'border-zinc-200 bg-zinc-50/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 p-0.5 bg-zinc-200/70 rounded-lg">
+                      {(['mm', 'in', 'px'] as const).map((unitOpt) => (
+                        <button
+                          key={unitOpt}
+                          type="button"
+                          onClick={() => handleToggleUnit(unitOpt)}
+                          className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                            activeUnit === unitOpt
+                              ? 'bg-white text-zinc-900 shadow-xs'
+                              : 'text-zinc-600 hover:text-zinc-900'
+                          }`}
+                        >
+                          {unitOpt}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSwapCustomDimensions}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg transition-colors"
+                    >
+                      <ArrowLeftRight className="w-3 h-3 text-zinc-500" />
+                      <span>{t('swap_orientation')}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        className={`block text-[11px] font-medium mb-1 ${
+                          isWidthWarning ? 'text-red-700' : 'text-zinc-600'
                         }`}
                       >
-                        {unitOpt}
-                      </button>
-                    ))}
+                        {t('width_label')} ({activeUnit})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={widthDraft}
+                        aria-invalid={isWidthWarning}
+                        onFocus={() => {
+                          focusedDimFieldRef.current = 'widthMm';
+                        }}
+                        onBlur={() => {
+                          focusedDimFieldRef.current = null;
+                          if (parsedWidthMm !== null) {
+                            setWidthDraft(formatUnitValue(sanitizeCustomPaperMm(parsedWidthMm, customDims.widthMm), activeUnit));
+                          }
+                        }}
+                        onChange={(e) => updateCustomDimension('widthMm', e.target.value)}
+                        className={`w-full px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                          isWidthWarning
+                            ? 'border-red-500 bg-red-50/80 text-red-900 focus:ring-red-500'
+                            : 'border-zinc-200 bg-white text-zinc-900 focus:ring-blue-600'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        className={`block text-[11px] font-medium mb-1 ${
+                          isHeightWarning ? 'text-red-700' : 'text-zinc-600'
+                        }`}
+                      >
+                        {t('height_label')} ({activeUnit})
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={heightDraft}
+                        aria-invalid={isHeightWarning}
+                        onFocus={() => {
+                          focusedDimFieldRef.current = 'heightMm';
+                        }}
+                        onBlur={() => {
+                          focusedDimFieldRef.current = null;
+                          if (parsedHeightMm !== null) {
+                            setHeightDraft(formatUnitValue(sanitizeCustomPaperMm(parsedHeightMm, customDims.heightMm), activeUnit));
+                          }
+                        }}
+                        onChange={(e) => updateCustomDimension('heightMm', e.target.value)}
+                        className={`w-full px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
+                          isHeightWarning
+                            ? 'border-red-500 bg-red-50/80 text-red-900 focus:ring-red-500'
+                            : 'border-zinc-200 bg-white text-zinc-900 focus:ring-blue-600'
+                        }`}
+                      />
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleSwapCustomDimensions}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-700 bg-white border border-zinc-200 hover:bg-zinc-100 rounded-lg transition-colors"
-                  >
-                    <ArrowLeftRight className="w-3 h-3 text-zinc-500" />
-                    <span>{t('swap_orientation')}</span>
-                  </button>
+                  {hasCustomSizeWarning && (
+                    <p role="alert" className="flex items-start gap-1.5 text-[11px] text-red-600 font-medium leading-snug pt-0.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                      <span>{t('custom_size_warning')}</span>
+                    </p>
+                  )}
                 </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      className={`block text-[11px] font-medium mb-1 ${
-                        isWidthWarning ? 'text-red-700' : 'text-zinc-600'
-                      }`}
-                    >
-                      {t('width_label')} ({activeUnit})
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={widthDraft}
-                      aria-invalid={isWidthWarning}
-                      onFocus={() => {
-                        focusedDimFieldRef.current = 'widthMm';
-                      }}
-                      onBlur={() => {
-                        focusedDimFieldRef.current = null;
-                        if (parsedWidthMm !== null) {
-                          setWidthDraft(formatUnitValue(sanitizeCustomPaperMm(parsedWidthMm, customDims.widthMm), activeUnit));
-                        }
-                      }}
-                      onChange={(e) => updateCustomDimension('widthMm', e.target.value)}
-                      className={`w-full px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
-                        isWidthWarning
-                          ? 'border-red-500 bg-red-50/80 text-red-900 focus:ring-red-500'
-                          : 'border-zinc-200 bg-white text-zinc-900 focus:ring-blue-600'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      className={`block text-[11px] font-medium mb-1 ${
-                        isHeightWarning ? 'text-red-700' : 'text-zinc-600'
-                      }`}
-                    >
-                      {t('height_label')} ({activeUnit})
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={heightDraft}
-                      aria-invalid={isHeightWarning}
-                      onFocus={() => {
-                        focusedDimFieldRef.current = 'heightMm';
-                      }}
-                      onBlur={() => {
-                        focusedDimFieldRef.current = null;
-                        if (parsedHeightMm !== null) {
-                          setHeightDraft(formatUnitValue(sanitizeCustomPaperMm(parsedHeightMm, customDims.heightMm), activeUnit));
-                        }
-                      }}
-                      onChange={(e) => updateCustomDimension('heightMm', e.target.value)}
-                      className={`w-full px-2.5 py-1.5 text-xs font-mono-tabular tabular-nums border rounded-lg focus:outline-none focus:ring-2 transition-colors ${
-                        isHeightWarning
-                          ? 'border-red-500 bg-red-50/80 text-red-900 focus:ring-red-500'
-                          : 'border-zinc-200 bg-white text-zinc-900 focus:ring-blue-600'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                {hasCustomSizeWarning && (
-                  <p role="alert" className="flex items-start gap-1.5 text-[11px] text-red-600 font-medium leading-snug pt-0.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-                    <span>{t('custom_size_warning')}</span>
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* 2. Random Color Palette Maker + Custom Color Palette + Preset History */}
-          <div className="pt-4 border-t border-zinc-200 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-zinc-700 uppercase tracking-wider">
-                <Palette className="w-3.5 h-3.5 text-blue-600" />
-                <span>{t('color_palette_maker')}</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleRandomPalette}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                <Shuffle className="w-3 h-3" />
-                <span>{t('random_palette')}</span>
-              </button>
+              )}
             </div>
+          )}
+        </div>
 
-            {/* Active Palette Summary Strip + Custom Toggle */}
-            <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-zinc-200 bg-white">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex items-center -space-x-1 shrink-0">
-                  <span
-                    className="w-4 h-4 rounded-full border border-white shadow-xs"
-                    style={{ backgroundColor: resolvedAssets.theme.primary }}
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white shadow-xs"
-                    style={{ backgroundColor: resolvedAssets.theme.secondary }}
-                  />
-                  <span
-                    className="w-4 h-4 rounded-full border border-white shadow-xs"
-                    style={{ backgroundColor: resolvedAssets.theme.textHeader }}
-                  />
-                </div>
-                <span className="font-semibold text-zinc-900 text-xs truncate">
+        {/* 2. Color Palette Maker Collapsible Panel */}
+        <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('colorPalette')}
+            aria-expanded={openPanels.colorPalette}
+            aria-controls="design-panel-color-palette"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          >
+            <span className="flex items-center gap-1.5 font-semibold text-zinc-800 uppercase tracking-wider text-[11px] shrink-0">
+              <Palette className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{t('color_palette_maker')}</span>
+            </span>
+            <span className="flex items-center gap-2 min-w-0">
+              <span className="flex items-center -space-x-1 shrink-0" aria-hidden="true">
+                <span
+                  className="w-3 h-3 rounded-full border border-white shadow-xs"
+                  style={{ backgroundColor: resolvedAssets.theme.primary }}
+                />
+                <span
+                  className="w-3 h-3 rounded-full border border-white shadow-xs"
+                  style={{ backgroundColor: resolvedAssets.theme.secondary }}
+                />
+                <span
+                  className="w-3 h-3 rounded-full border border-white shadow-xs"
+                  style={{ backgroundColor: resolvedAssets.theme.textHeader }}
+                />
+              </span>
+              <span className="text-[11px] text-zinc-500 truncate max-w-[96px]">
+                {resolvedAssets.theme.id === 'custom' && resolvedAssets.theme.name === 'Custom Palette'
+                  ? t('custom_palette')
+                  : resolvedAssets.theme.name}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform duration-150 ${
+                  openPanels.colorPalette ? 'rotate-180' : ''
+                }`}
+              />
+            </span>
+          </button>
+
+          {openPanels.colorPalette && (
+            <div
+              id="design-panel-color-palette"
+              className="px-3.5 pb-3.5 pt-2.5 border-t border-zinc-100 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500 truncate">
                   {resolvedAssets.theme.id === 'custom' && resolvedAssets.theme.name === 'Custom Palette'
                     ? t('custom_palette')
                     : resolvedAssets.theme.name}
                 </span>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => setShowCustomPaletteEditor((prev) => !prev)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors shrink-0 ${
-                  showCustomPaletteEditor || style.themeId === 'custom'
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
-                }`}
-              >
-                <Sliders className="w-3 h-3" />
-                <span>{t('custom_palette')}</span>
-              </button>
-            </div>
-
-            {/* Custom Color Palette Pickers */}
-            {showCustomPaletteEditor && (
-              <div className="p-3 rounded-xl border border-zinc-200 bg-zinc-50/70 grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { field: 'primary', label: t('primary_color'), value: activePaletteValues.primary },
-                    { field: 'secondary', label: t('secondary_color'), value: activePaletteValues.secondary },
-                    { field: 'textHeader', label: t('ink_color'), value: activePaletteValues.textHeader },
-                  ] as const
-                ).map((item) => (
-                  <div key={item.field} className="space-y-1">
-                    <label className="block text-[10px] font-semibold text-zinc-600 truncate">
-                      {item.label}
-                    </label>
-                    <label className="flex items-center gap-1.5 p-1.5 rounded-lg border border-zinc-200 bg-white cursor-pointer">
-                      <input
-                        type="color"
-                        value={item.value}
-                        onChange={(e) => handleUpdateCustomPaletteColor(item.field, e.target.value)}
-                        className="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
-                        aria-label={item.label}
-                      />
-                      <span className="text-[10px] font-mono-tabular text-zinc-700 uppercase truncate">
-                        {item.value}
-                      </span>
-                    </label>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Preset History (Saves user's previous random & custom palettes) */}
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500">
-                  <History className="w-3 h-3 text-zinc-400" />
-                  <span>{t('preset_history')}</span>
-                </div>
-                {paletteHistory.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearPaletteHistory}
-                    className="text-[10px] font-medium text-zinc-400 hover:text-zinc-700 transition-colors"
-                  >
-                    {t('clear_history')}
-                  </button>
-                )}
-              </div>
-
-              {paletteHistory.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-2 text-[11px] text-zinc-500">
-                  {t('preset_history_empty')}
-                </div>
-              ) : (
-                <div className="grid grid-cols-5 gap-1.5">
-                  {paletteHistory.map((hist, idx) => {
-                    const histKey = paletteKey(hist);
-                    const isSelected = style.themeId === 'custom' && activePaletteKey === histKey;
-                    return (
-                      <button
-                        key={`${histKey}-${idx}`}
-                        type="button"
-                        onClick={() => handleApplyHistoryPalette(hist)}
-                        title={`${!hist.name || hist.name === 'Custom Palette' ? t('custom_palette') : hist.name} (${hist.primary} / ${hist.secondary})`}
-                        className={`flex items-center justify-center -space-x-1 py-2 px-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                          isSelected
-                            ? 'border-blue-600 bg-blue-50/50'
-                            : 'border-zinc-200 hover:border-zinc-300 bg-white'
-                        }`}
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
-                          style={{ backgroundColor: hist.primary }}
-                        />
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
-                          style={{ backgroundColor: hist.secondary }}
-                        />
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
-                          style={{ backgroundColor: hist.textHeader }}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 3. Google Fonts Scrollable List (Changes all font styles present in the selected design) */}
-          <div className="pt-4 border-t border-zinc-200 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-zinc-700 uppercase tracking-wider">
-                <Type className="w-3.5 h-3.5 text-blue-600" />
-                <span>{t('google_fonts_title')}</span>
-              </div>
-            </div>
-
-            {/* Target Scope: All Styles (default) vs individual roles in the design */}
-            <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-lg">
-              {(
-                [
-                  { id: 'all', label: t('font_target_all') },
-                  { id: 'heading', label: t('font_target_heading') },
-                  { id: 'body', label: t('font_target_body') },
-                  { id: 'mono', label: t('font_target_mono') },
-                ] as const
-              ).map((mode) => (
                 <button
-                  key={mode.id}
                   type="button"
-                  onClick={() => setFontTargetMode(mode.id)}
-                  className={`flex-1 py-1 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                    fontTargetMode === mode.id
-                      ? 'bg-white text-zinc-900 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-900'
+                  onClick={handleRandomPalette}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                >
+                  <Shuffle className="w-3 h-3" />
+                  <span>{t('random_palette')}</span>
+                </button>
+              </div>
+
+              {/* Active Palette Summary Strip + Custom Toggle */}
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-zinc-200 bg-white">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center -space-x-1 shrink-0">
+                    <span
+                      className="w-4 h-4 rounded-full border border-white shadow-xs"
+                      style={{ backgroundColor: resolvedAssets.theme.primary }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-white shadow-xs"
+                      style={{ backgroundColor: resolvedAssets.theme.secondary }}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-white shadow-xs"
+                      style={{ backgroundColor: resolvedAssets.theme.textHeader }}
+                    />
+                  </div>
+                  <span className="font-semibold text-zinc-900 text-xs truncate">
+                    {resolvedAssets.theme.id === 'custom' && resolvedAssets.theme.name === 'Custom Palette'
+                      ? t('custom_palette')
+                      : resolvedAssets.theme.name}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCustomPaletteEditor((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors shrink-0 ${
+                    showCustomPaletteEditor || style.themeId === 'custom'
+                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100'
                   }`}
                 >
-                  {mode.label}
+                  <Sliders className="w-3 h-3" />
+                  <span>{t('custom_palette')}</span>
                 </button>
-              ))}
+              </div>
+
+              {/* Custom Color Palette Pickers */}
+              {showCustomPaletteEditor && (
+                <div className="p-3 rounded-xl border border-zinc-200 bg-zinc-50/70 grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { field: 'primary', label: t('primary_color'), value: activePaletteValues.primary },
+                      { field: 'secondary', label: t('secondary_color'), value: activePaletteValues.secondary },
+                      { field: 'textHeader', label: t('ink_color'), value: activePaletteValues.textHeader },
+                    ] as const
+                  ).map((item) => (
+                    <div key={item.field} className="space-y-1">
+                      <label className="block text-[10px] font-semibold text-zinc-600 truncate">
+                        {item.label}
+                      </label>
+                      <label className="flex items-center gap-1.5 p-1.5 rounded-lg border border-zinc-200 bg-white cursor-pointer">
+                        <input
+                          type="color"
+                          value={item.value}
+                          onChange={(e) => handleUpdateCustomPaletteColor(item.field, e.target.value)}
+                          className="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                          aria-label={item.label}
+                        />
+                        <span className="text-[10px] font-mono-tabular text-zinc-700 uppercase truncate">
+                          {item.value}
+                        </span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Preset History (Saves user's previous random & custom palettes) */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-500">
+                    <History className="w-3 h-3 text-zinc-400" />
+                    <span>{t('preset_history')}</span>
+                  </div>
+                  {paletteHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearPaletteHistory}
+                      className="text-[10px] font-medium text-zinc-400 hover:text-zinc-700 transition-colors"
+                    >
+                      {t('clear_history')}
+                    </button>
+                  )}
+                </div>
+
+                {paletteHistory.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-2 text-[11px] text-zinc-500">
+                    {t('preset_history_empty')}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {paletteHistory.map((hist, idx) => {
+                      const histKey = paletteKey(hist);
+                      const isSelected = style.themeId === 'custom' && activePaletteKey === histKey;
+                      return (
+                        <button
+                          key={`${histKey}-${idx}`}
+                          type="button"
+                          onClick={() => handleApplyHistoryPalette(hist)}
+                          title={`${!hist.name || hist.name === 'Custom Palette' ? t('custom_palette') : hist.name} (${hist.primary} / ${hist.secondary})`}
+                          className={`flex items-center justify-center -space-x-1 py-2 px-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-50/50'
+                              : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
+                            style={{ backgroundColor: hist.primary }}
+                          />
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
+                            style={{ backgroundColor: hist.secondary }}
+                          />
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
+                            style={{ backgroundColor: hist.textHeader }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
+          )}
+        </div>
 
-            <p className="text-[11px] text-zinc-500 leading-snug">
-              {t('google_fonts_hint')}
-            </p>
+        {/* 3. Typography Collapsible Panel */}
+        <div className="rounded-xl border border-zinc-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('typography')}
+            aria-expanded={openPanels.typography}
+            aria-controls="design-panel-typography"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-zinc-50/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          >
+            <span className="flex items-center gap-1.5 font-semibold text-zinc-800 uppercase tracking-wider text-[11px] shrink-0">
+              <Type className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>{t('typography_panel_title')}</span>
+            </span>
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[11px] text-zinc-500 truncate max-w-[140px]">
+                {resolvedAssets.typography.heading.id === resolvedAssets.typography.body.id
+                  ? resolvedAssets.typography.body.name
+                  : `${resolvedAssets.typography.heading.name} / ${resolvedAssets.typography.body.name}`}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform duration-150 ${
+                  openPanels.typography ? 'rotate-180' : ''
+                }`}
+              />
+            </span>
+          </button>
 
-            {/* Scrollable List of Google Fonts */}
-            <ul
-              role="listbox"
-              aria-label={t('google_fonts_title')}
-              className="max-h-56 overflow-y-auto custom-scrollbar rounded-xl border border-zinc-200 bg-white divide-y divide-zinc-100"
+          {openPanels.typography && (
+            <div
+              id="design-panel-typography"
+              className="px-3.5 pb-3.5 pt-2.5 border-t border-zinc-100 space-y-2.5"
             >
-              {Object.values(GOOGLE_FONT_ASSETS).map((fontAsset) => {
-                const currentHeadId = resolvedAssets.typography.heading.id;
-                const currentBodyId = resolvedAssets.typography.body.id;
-                const currentMonoId = resolvedAssets.typography.mono.id;
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-zinc-600">
+                  {t('google_fonts_title')}
+                </span>
+              </div>
 
-                const isSelected =
-                  fontTargetMode === 'all'
-                    ? currentHeadId === fontAsset.id && currentBodyId === fontAsset.id
-                    : fontTargetMode === 'heading'
-                    ? currentHeadId === fontAsset.id
-                    : fontTargetMode === 'body'
-                    ? currentBodyId === fontAsset.id
-                    : currentMonoId === fontAsset.id;
-
-                return (
-                  <li
-                    key={fontAsset.id}
-                    role="option"
-                    aria-selected={isSelected}
-                    tabIndex={0}
-                    onClick={() => handleSelectGoogleFont(fontAsset.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleSelectGoogleFont(fontAsset.id);
-                      }
-                    }}
-                    className={`flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
-                      isSelected
-                        ? 'bg-blue-50/70 text-blue-700'
-                        : 'hover:bg-zinc-50 text-zinc-900'
+              {/* Target Scope: All Styles (default) vs individual roles in the design */}
+              <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-lg">
+                {(
+                  [
+                    { id: 'all', label: t('font_target_all') },
+                    { id: 'heading', label: t('font_target_heading') },
+                    { id: 'body', label: t('font_target_body') },
+                    { id: 'mono', label: t('font_target_mono') },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setFontTargetMode(mode.id)}
+                    className={`flex-1 py-1 px-2 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                      fontTargetMode === mode.id
+                        ? 'bg-white text-zinc-900 shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-900'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="text-xs font-semibold truncate"
-                        style={{ fontFamily: fontAsset.cssFamily }}
-                      >
-                        {fontAsset.name}
-                      </div>
-                      <div
-                        className="text-[11px] text-zinc-500 truncate mt-0.5"
-                        style={{ fontFamily: fontAsset.cssFamily }}
-                      >
-                        Ag Bb Cc · 12345
-                      </div>
-                    </div>
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] text-zinc-400 font-medium">
-                        {fontAsset.category}
-                      </span>
-                      {isSelected && (
-                        <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+              <p className="text-[11px] text-zinc-500 leading-snug">
+                {t('google_fonts_hint')}
+              </p>
+
+              {/* Scrollable List of Google Fonts */}
+              <ul
+                role="listbox"
+                aria-label={t('google_fonts_title')}
+                className="max-h-56 overflow-y-auto custom-scrollbar rounded-xl border border-zinc-200 bg-white divide-y divide-zinc-100"
+              >
+                {Object.values(GOOGLE_FONT_ASSETS).map((fontAsset) => {
+                  const currentHeadId = resolvedAssets.typography.heading.id;
+                  const currentBodyId = resolvedAssets.typography.body.id;
+                  const currentMonoId = resolvedAssets.typography.mono.id;
+
+                  const isSelected =
+                    fontTargetMode === 'all'
+                      ? currentHeadId === fontAsset.id && currentBodyId === fontAsset.id
+                      : fontTargetMode === 'heading'
+                      ? currentHeadId === fontAsset.id
+                      : fontTargetMode === 'body'
+                      ? currentBodyId === fontAsset.id
+                      : currentMonoId === fontAsset.id;
+
+                  return (
+                    <li
+                      key={fontAsset.id}
+                      role="option"
+                      aria-selected={isSelected}
+                      tabIndex={0}
+                      onClick={() => handleSelectGoogleFont(fontAsset.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectGoogleFont(fontAsset.id);
+                        }
+                      }}
+                      className={`flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                        isSelected
+                          ? 'bg-blue-50/70 text-blue-700'
+                          : 'hover:bg-zinc-50 text-zinc-900'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="text-xs font-semibold truncate"
+                          style={{ fontFamily: fontAsset.cssFamily }}
+                        >
+                          {fontAsset.name}
+                        </div>
+                        <div
+                          className="text-[11px] text-zinc-500 truncate mt-0.5"
+                          style={{ fontFamily: fontAsset.cssFamily }}
+                        >
+                          Ag Bb Cc · 12345
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] text-zinc-400 font-medium">
+                          {fontAsset.category}
+                        </span>
+                        {isSelected && (
+                          <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
         </div>
+      </div>
     </div>
   );
 };
